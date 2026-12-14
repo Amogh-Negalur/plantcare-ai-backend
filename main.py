@@ -147,21 +147,24 @@ statistically measured probability. Do not claim certainty.
             ],
             "warning": diagnosis.get("warning", "")
         }
+    
+    except HTTPException:
+        raise
 
-   
-except HTTPException:
-    raise
+    except urllib.error.HTTPError as e:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini API error: HTTP {e.code}"
+        )
 
-except urllib.error.HTTPError as e:
-    raise HTTPException(
-        status_code=502,
-        detail=f"Gemini API error: HTTP {e.code}"
-    )
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Image analysis failed: {str(e)}"
+        )
 
-except Exception as e:
-    import traceback
-    traceback.print_exc()
-    raise HTTPException(
         status_code=500,
         detail=f"Image analysis failed: {str(e)}"
     )
