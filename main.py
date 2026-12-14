@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageOps
 from io import BytesIO
 
+
 app = FastAPI(title="PlantCare AI API")
 
 app.add_middleware(
@@ -19,12 +20,20 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+API_KEY = os.getenv("GEMINI_API_KEY")
+
+MODEL = os.getenv(
+    "GEMINI_MODEL",
+    "gemini-2.5-flash"
+)
 
 
 @app.get("/")
 def home():
-    return {"message": "PlantCare AI API is running"}
+    return {
+        "message": "PlantCare AI API is running",
+        "status": "healthy"
+    }
 
 
 @app.post("/predict")
@@ -33,65 +42,112 @@ async def predict(file: UploadFile = File(...)):
     api_key = os.getenv("GEMINI_API_KEY")
 
     if not api_key:
-        raise HTTPException(500, "Gemini API key is missing")
+        raise HTTPException(
+            status_code=500,
+            detail="Gemini API key is missing"
+        )
+
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(
+            status_code=400,
+            detail="Please upload a valid image"
+        )
 
     try:
         raw = await file.read()
 
-        if not raw or len(raw) > 8 * 1024 * 1024:
-            raise HTTPException(400, "Invalid image or image too large")
+        if not raw:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded image is empty"
+            )
+
+        if len(raw) > 8 * 1024 * 1024:
+            raise HTTPException(
+                status_code=400,
+                detail="Image exceeds 8 MB limit"
+            )
 
         image = Image.open(BytesIO(raw))
-        image = ImageOps.exif_transpose(image).convert("RGB")
-        image.thumbnail((1600, 1600))
+
+        image = ImageOps.exif_transpose(image)
+        image = image.convert("RGB")
+        image.thumbnail((1200, 1200))
 
         buffer = BytesIO()
-        image.save(buffer, format="JPEG", quality=88)
+
+        image.save(
+            buffer,
+            format="JPEG",
+            quality=80
+        )
 
         image_data = base64.b64encode(
             buffer.getvalue()
         ).decode("utf-8")
 
-        prompt = """
-You are an agricultural plant disease screening assistant.
+    except HTTPException:
+        raise
 
-Carefully examine the attached leaf photograph.
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to process this image"
+        )
+
+
+    prompt = """
+You are an agricultural plant disease identification assistant.
+
+Analyze the uploaded leaf image.
 
 Identify:
-1. Crop name.
-2. Most likely disease or healthy condition.
-3. Up to three possible diagnoses.
-4. Visible evidence supporting each diagnosis.
+1. Plant or crop species.
+2. Most likely visible disease.
+3. Two plausible alternative diagnoses if appropriate.
 
-Do not invent symptoms or diseases.
-Do not assume every damaged leaf has an infectious disease.
-Consider nutrient deficiencies and environmental stress.
+Rules:
+- Only diagnose based on visible symptoms.
+- Do not invent diseases.
+- If the image is unclear, say so.
+- If the leaf appears healthy, report healthy.
+- If the plant cannot be identified, use Unknown.
+- Confidence values are estimates, not calibrated probabilities.
+- Return exactly three predictions when possible.
+- Confidence values must be numeric from 0 to 100.
+- The predictions must be ordered from most likely to least likely.
+- Do not include explanations outside the JSON.
 
-If the image is unclear, say so.
-If the disease cannot be identified reliably, return low confidence.
-
-Return ONLY valid JSON in this format:
+Return this JSON structure:
 
 {
-  "crop": "crop name or unknown",
+  "crop": "Tomato",
   "predictions": [
     {
-      "disease": "disease name",
-      "confidence": 70,
-      "reason": "visible evidence"
+      "disease": "Early Blight",
+      "confidence": 75
+    },
+    {
+      "disease": "Target Spot",
+      "confidence": 15
+    },
+    {
+      "disease": "Septoria Leaf Spot",
+      "confidence": 10
     }
   ],
-  "warning": "uncertainty or additional information"
+  "warning": "Visual identification is not laboratory confirmation."
 }
-
-Confidence must be an approximate AI assessment, not a
-statistically measured probability. Do not claim certainty.
 """
 
-        payload = {
-            "contents": [{
+
+    payload = {
+        "contents": [
+            {
                 "parts": [
-                    {"text": prompt},
+                    {
+                        "text": prompt
+                    },
                     {
                         "inline_data": {
                             "mime_type": "image/jpeg",
@@ -99,70 +155,244 @@ statistically measured probability. Do not claim certainty.
                         }
                     }
                 ]
-            }],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "temperature": 0.1,
-                "maxOutputTokens": 700
             }
-        }
-
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/"
-            f"models/{MODEL}:generateContent"
-        )
-
-        request = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "crop": {
+                        "type": "STRING"
+                    },
+                    "predictions": {
+                        "type": "ARRAY",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "disease": {
+                                    "type": "STRING"
+                                },
+                                "confidence": {
+                                    "type": "NUMBER"
+                                }
+                            },
+                            "required": [
+                                "disease",
+                                "confidence"
+                            ]
+                        }
+                    },
+                    "warning": {
+                        "type": "STRING"
+                    }
+                },
+                "required": [
+                    "crop",
+                    "predictions",
+                    "warning"
+                ]
             },
-            method="POST"
+            "temperature": 0.1,
+            "maxOutputTokens": 350
+        }
+    }
+
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        f"models/{MODEL}:generateContent"
+    )
+
+
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key
+        },
+        method="POST"
+    )
+
+
+    try:
+
+        with urllib.request.urlopen(
+            request,
+            timeout=120
+        ) as response:
+
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
+
+
+        candidates = result.get("candidates", [])
+
+        if not candidates:
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini returned no diagnosis"
+            )
+
+
+        candidate = candidates[0]
+
+        finish_reason = candidate.get(
+            "finishReason",
+            ""
         )
 
-        with urllib.request.urlopen(request, timeout=180) as response:
-            result = json.loads(response.read())
+        if finish_reason == "MAX_TOKENS":
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini response was truncated"
+            )
 
-        text = result["candidates"][0]["content"]["parts"][0]["text"]
+
+        parts = candidate.get(
+            "content",
+            {}
+        ).get(
+            "parts",
+            []
+        )
+
+
+        text = "".join(
+            part.get("text", "")
+            for part in parts
+        ).strip()
+
+
+        if not text:
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini returned an empty response"
+            )
+
+
         diagnosis = json.loads(text)
 
-        predictions = diagnosis.get("predictions", [])
+
+        crop = diagnosis.get(
+            "crop",
+            "Unknown"
+        )
+
+
+        predictions = diagnosis.get(
+            "predictions",
+            []
+        )
+
 
         if not predictions:
-            raise ValueError("No diagnosis returned")
+            raise HTTPException(
+                status_code=502,
+                detail="No predictions returned"
+            )
+
+
+        cleaned_predictions = []
+
+        for item in predictions[:3]:
+
+            disease = str(
+                item.get("disease", "Unknown")
+            )
+
+            confidence = float(
+                item.get("confidence", 0)
+            )
+
+            confidence = max(
+                0,
+                min(100, confidence)
+            )
+
+            cleaned_predictions.append({
+                "disease": disease,
+                "confidence": confidence
+            })
+
 
         return {
             "success": True,
-            "crop": diagnosis.get("crop", "Unknown"),
-            "predictions": [
-                {
-                    "disease": item["disease"],
-                    "confidence": max(
-                        0, min(100, float(item["confidence"]))
-                    )
-                }
-                for item in predictions[:3]
-            ],
-            "warning": diagnosis.get("warning", "")
+            "crop": crop,
+            "predictions": cleaned_predictions,
+            "warning": diagnosis.get(
+                "warning",
+                "Visual diagnosis is not laboratory confirmation."
+            )
         }
-    
+
+
     except HTTPException:
         raise
 
+
     except urllib.error.HTTPError as e:
+
+        error_body = e.read().decode(
+            "utf-8",
+            errors="replace"
+        )
+
+        print(
+            "Gemini HTTP error:",
+            e.code,
+            error_body[:1500]
+        )
+
         raise HTTPException(
             status_code=502,
-            detail=f"Gemini API error: HTTP {e.code}"
+            detail=f"Gemini API returned HTTP {e.code}"
         )
+
+
+    except TimeoutError:
+
+        raise HTTPException(
+            status_code=504,
+            detail="Gemini request timed out"
+        )
+
+
+    except urllib.error.URLError as e:
+
+        print(
+            "Gemini connection error:",
+            str(e)
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not connect to Gemini"
+        )
+
+
+    except json.JSONDecodeError as e:
+
+        print(
+            "Gemini JSON parsing error:",
+            str(e)
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Gemini returned invalid JSON"
+        )
+
 
     except Exception as e:
+
         import traceback
+
         traceback.print_exc()
+
         raise HTTPException(
             status_code=500,
-            detail=f"Image analysis failed: {str(e)}"
-
+            detail=f"Unexpected prediction error: {str(e)}"
         )
-
