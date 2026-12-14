@@ -194,7 +194,7 @@ Return this JSON structure:
                 ]
             },
             "temperature": 0.1,
-            "maxOutputTokens": 350
+            "maxOutputTokens": 180
         }
     }
 
