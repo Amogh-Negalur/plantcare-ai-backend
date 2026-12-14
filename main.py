@@ -122,7 +122,7 @@ statistically measured probability. Do not claim certainty.
             method="POST"
         )
 
-        with urllib.request.urlopen(request, timeout=90) as response:
+        with urllib.request.urlopen(request, timeout=180) as response:
             result = json.loads(response.read())
 
         text = result["candidates"][0]["content"]["parts"][0]["text"]
