@@ -163,9 +163,6 @@ statistically measured probability. Do not claim certainty.
         raise HTTPException(
             status_code=500,
             detail=f"Image analysis failed: {str(e)}"
-        )
 
-        status_code=500,
-        detail=f"Image analysis failed: {str(e)}"
-    )
+        )
 
