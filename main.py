@@ -155,11 +155,10 @@ statistically measured probability. Do not claim certainty.
         raise HTTPException(
             502, f"Gemini API error: HTTP {e.code}"
         )
-
-   except Exception as e:
-    import traceback
-    traceback.print_exc()
-    raise HTTPException(
-        status_code=500,
-        detail=f"Image analysis failed: {str(e)}"
-    )
+            except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Image analysis failed: {str(e)}"
+        )
