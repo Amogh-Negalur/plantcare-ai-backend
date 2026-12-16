@@ -1,3 +1,4 @@
+
 import os
 import json
 import base64
@@ -5,8 +6,8 @@ import urllib.request
 import urllib.error
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
-from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 from PIL import Image, ImageOps
 from io import BytesIO
 
@@ -21,12 +22,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-API_KEY = os.getenv("GEMINI_API_KEY")
-
-MODEL = os.getenv(
-    "GEMINI_MODEL",
-    "gemini-3-flash-preview"
-)
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
 
 
 @app.get("/")
@@ -36,6 +32,10 @@ def home():
         "status": "healthy"
     }
 
+
+# =====================================================
+# 1. PLANT DISEASE DETECTION
+# =====================================================
 
 @app.post("/predict")
 async def predict(file: UploadFile = File(...)):
@@ -70,18 +70,12 @@ async def predict(file: UploadFile = File(...)):
             )
 
         image = Image.open(BytesIO(raw))
-
         image = ImageOps.exif_transpose(image)
         image = image.convert("RGB")
         image.thumbnail((1200, 1200))
 
         buffer = BytesIO()
-
-        image.save(
-            buffer,
-            format="JPEG",
-            quality=80
-        )
+        image.save(buffer, format="JPEG", quality=80)
 
         image_data = base64.b64encode(
             buffer.getvalue()
@@ -95,7 +89,6 @@ async def predict(file: UploadFile = File(...)):
             status_code=400,
             detail="Unable to process this image"
         )
-
 
     prompt = """
 You are an agricultural plant disease identification assistant.
@@ -116,7 +109,7 @@ Rules:
 - Confidence values are estimates, not calibrated probabilities.
 - Return exactly three predictions when possible.
 - Confidence values must be numeric from 0 to 100.
-- The predictions must be ordered from most likely to least likely.
+- Predictions must be ordered from most likely to least likely.
 - Do not include explanations outside the JSON.
 
 Return this JSON structure:
@@ -141,14 +134,11 @@ Return this JSON structure:
 }
 """
 
-
     payload = {
         "contents": [
             {
                 "parts": [
-                    {
-                        "text": prompt
-                    },
+                    {"text": prompt},
                     {
                         "inline_data": {
                             "mime_type": "image/jpeg",
@@ -163,48 +153,31 @@ Return this JSON structure:
             "responseSchema": {
                 "type": "OBJECT",
                 "properties": {
-                    "crop": {
-                        "type": "STRING"
-                    },
+                    "crop": {"type": "STRING"},
                     "predictions": {
                         "type": "ARRAY",
                         "items": {
                             "type": "OBJECT",
                             "properties": {
-                                "disease": {
-                                    "type": "STRING"
-                                },
-                                "confidence": {
-                                    "type": "NUMBER"
-                                }
+                                "disease": {"type": "STRING"},
+                                "confidence": {"type": "NUMBER"}
                             },
-                            "required": [
-                                "disease",
-                                "confidence"
-                            ]
+                            "required": ["disease", "confidence"]
                         }
                     },
-                    "warning": {
-                        "type": "STRING"
-                    }
+                    "warning": {"type": "STRING"}
                 },
-                "required": [
-                    "crop",
-                    "predictions",
-                    "warning"
-                ]
+                "required": ["crop", "predictions", "warning"]
             },
             "temperature": 0.1,
             "maxOutputTokens": 1024
         }
     }
 
-
     url = (
         "https://generativelanguage.googleapis.com/v1beta/"
         f"models/{MODEL}:generateContent"
     )
-
 
     request = urllib.request.Request(
         url,
@@ -216,18 +189,9 @@ Return this JSON structure:
         method="POST"
     )
 
-
     try:
-
-        with urllib.request.urlopen(
-            request,
-            timeout=120
-        ) as response:
-
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
-
+        with urllib.request.urlopen(request, timeout=120) as response:
+            result = json.loads(response.read().decode("utf-8"))
 
         candidates = result.get("candidates", [])
 
@@ -237,57 +201,31 @@ Return this JSON structure:
                 detail="Gemini returned no diagnosis"
             )
 
-
         candidate = candidates[0]
 
-        finish_reason = candidate.get(
-            "finishReason",
-            ""
-        )
-
-        if finish_reason == "MAX_TOKENS":
+        if candidate.get("finishReason") == "MAX_TOKENS":
             raise HTTPException(
                 status_code=502,
                 detail="Gemini response was truncated"
             )
 
+        parts = candidate.get("content", {}).get("parts", [])
 
-        parts = candidate.get(
-            "content",
-            {}
-        ).get(
-            "parts",
-            []
-        )
-
-
-        text = "".join(
+        response_text = "".join(
             part.get("text", "")
             for part in parts
         ).strip()
 
-
-        if not text:
+        if not response_text:
             raise HTTPException(
                 status_code=502,
                 detail="Gemini returned an empty response"
             )
 
+        diagnosis = json.loads(response_text)
 
-        diagnosis = json.loads(text)
-
-
-        crop = diagnosis.get(
-            "crop",
-            "Unknown"
-        )
-
-
-        predictions = diagnosis.get(
-            "predictions",
-            []
-        )
-
+        crop = diagnosis.get("crop", "Unknown")
+        predictions = diagnosis.get("predictions", [])
 
         if not predictions:
             raise HTTPException(
@@ -295,29 +233,18 @@ Return this JSON structure:
                 detail="No predictions returned"
             )
 
-
         cleaned_predictions = []
 
         for item in predictions[:3]:
+            disease = str(item.get("disease", "Unknown"))
+            confidence = float(item.get("confidence", 0))
 
-            disease = str(
-                item.get("disease", "Unknown")
-            )
-
-            confidence = float(
-                item.get("confidence", 0)
-            )
-
-            confidence = max(
-                0,
-                min(100, confidence)
-            )
+            confidence = max(0, min(100, confidence))
 
             cleaned_predictions.append({
                 "disease": disease,
                 "confidence": confidence
             })
-
 
         return {
             "success": True,
@@ -329,68 +256,46 @@ Return this JSON structure:
             )
         }
 
-
     except HTTPException:
         raise
 
-
     except urllib.error.HTTPError as e:
-
         error_body = e.read().decode(
             "utf-8",
             errors="replace"
         )
 
-        print(
-            "Gemini HTTP error:",
-            e.code,
-            error_body[:1500]
-        )
+        print("Gemini HTTP error:", e.code, error_body[:1500])
 
         raise HTTPException(
             status_code=502,
             detail=f"Gemini API returned HTTP {e.code}"
         )
 
-
     except TimeoutError:
-
         raise HTTPException(
             status_code=504,
             detail="Gemini request timed out"
         )
 
-
     except urllib.error.URLError as e:
-
-        print(
-            "Gemini connection error:",
-            str(e)
-        )
+        print("Gemini connection error:", str(e))
 
         raise HTTPException(
             status_code=502,
             detail="Could not connect to Gemini"
         )
 
-
     except json.JSONDecodeError as e:
-
-        print(
-            "Gemini JSON parsing error:",
-            str(e)
-        )
+        print("Gemini JSON parsing error:", str(e))
 
         raise HTTPException(
             status_code=502,
             detail="Gemini returned invalid JSON"
         )
 
-
     except Exception as e:
-
         import traceback
-
         traceback.print_exc()
 
         raise HTTPException(
@@ -398,11 +303,19 @@ Return this JSON structure:
             detail=f"Unexpected prediction error: {str(e)}"
         )
 
-        
-     class TreatmentRequest(BaseModel):
-         crop: str = Field(min_length=1, max_length=100)
-         disease: str = Field(min_length=1, max_length=150)
 
+# =====================================================
+# 2. TREATMENT REQUEST MODEL
+# =====================================================
+
+class TreatmentRequest(BaseModel):
+    crop: str = Field(min_length=1, max_length=100)
+    disease: str = Field(min_length=1, max_length=150)
+
+
+# =====================================================
+# 3. AI TREATMENT RECOMMENDATIONS
+# =====================================================
 
 @app.post("/treatment")
 async def get_treatment(data: TreatmentRequest):
@@ -431,10 +344,11 @@ Explain the disease briefly.
 2. organic_treatment
 Give appropriate traditional and organic approaches.
 Include prevention and plant-care suggestions.
+Only suggest methods relevant to the identified disease.
 
 3. chemical_treatment
 Explain whether chemical treatment may be necessary.
-Only give general information about the type of treatment.
+Give only general information about treatment categories.
 Do not recommend specific pesticide products or active ingredients.
 Do not provide dosages, mixing instructions or application schedules.
 Advise consulting a qualified agricultural expert.
@@ -447,10 +361,19 @@ Explain that visual identification may be incorrect.
 Tell users to follow local agricultural guidance and approved product labels.
 Keep advice understandable for farmers.
 
-If the disease is uncertain, clearly say that confirmation is needed.
+If the disease is uncertain, clearly say confirmation is needed.
 Never invent a treatment.
+Do not claim that a treatment guarantees a cure.
 
-Return valid JSON only.
+Return valid JSON only, using this structure:
+
+{
+  "disease_summary": "Short explanation",
+  "organic_treatment": "Traditional and organic approaches",
+  "chemical_treatment": "General chemical treatment guidance",
+  "prevention": "Prevention methods",
+  "safety_warning": "Important safety information"
+}
 """
 
     payload = {
@@ -484,14 +407,8 @@ Return valid JSON only.
     )
 
     try:
-        with urllib.request.urlopen(
-            request,
-            timeout=120
-        ) as response:
-
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
+        with urllib.request.urlopen(request, timeout=120) as response:
+            result = json.loads(response.read().decode("utf-8"))
 
         candidates = result.get("candidates", [])
 
@@ -509,9 +426,7 @@ Return valid JSON only.
                 detail="Treatment response was truncated"
             )
 
-        parts = candidate.get(
-            "content", {}
-        ).get("parts", [])
+        parts = candidate.get("content", {}).get("parts", [])
 
         response_text = "".join(
             part.get("text", "")
@@ -555,10 +470,15 @@ Return valid JSON only.
         raise
 
     except urllib.error.HTTPError as e:
+        error_body = e.read().decode(
+            "utf-8",
+            errors="replace"
+        )
+
         print(
             "Gemini treatment HTTP error:",
             e.code,
-            e.read().decode("utf-8", errors="replace")[:1500]
+            error_body[:1500]
         )
 
         raise HTTPException(
