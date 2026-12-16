@@ -5,6 +5,7 @@ import urllib.request
 import urllib.error
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageOps
 from io import BytesIO
@@ -395,4 +396,191 @@ Return this JSON structure:
         raise HTTPException(
             status_code=500,
             detail=f"Unexpected prediction error: {str(e)}"
+        )
+        class TreatmentRequest(BaseModel):
+    crop: str = Field(min_length=1, max_length=100)
+    disease: str = Field(min_length=1, max_length=150)
+
+
+@app.post("/treatment")
+async def get_treatment(data: TreatmentRequest):
+
+    api_key = os.getenv("GEMINI_API_KEY")
+
+    if not api_key:
+        raise HTTPException(
+            status_code=500,
+            detail="Gemini API key is missing"
+        )
+
+    prompt = f"""
+You are an agricultural plant health assistant.
+
+Provide safe, practical treatment information.
+
+Crop: {data.crop}
+Detected disease: {data.disease}
+
+Return these sections:
+
+1. disease_summary
+Explain the disease briefly.
+
+2. organic_treatment
+Give appropriate traditional and organic approaches.
+Include prevention and plant-care suggestions.
+
+3. chemical_treatment
+Explain whether chemical treatment may be necessary.
+Only give general information about the type of treatment.
+Do not recommend specific pesticide products or active ingredients.
+Do not provide dosages, mixing instructions or application schedules.
+Advise consulting a qualified agricultural expert.
+
+4. prevention
+Give practical prevention methods.
+
+5. safety_warning
+Explain that visual identification may be incorrect.
+Tell users to follow local agricultural guidance and approved product labels.
+Keep advice understandable for farmers.
+
+If the disease is uncertain, clearly say that confirmation is needed.
+Never invent a treatment.
+
+Return valid JSON only.
+"""
+
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt}
+                ]
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.2,
+            "maxOutputTokens": 1200
+        }
+    }
+
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        f"models/{MODEL}:generateContent"
+    )
+
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key
+        },
+        method="POST"
+    )
+
+    try:
+        with urllib.request.urlopen(
+            request,
+            timeout=120
+        ) as response:
+
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
+
+        candidates = result.get("candidates", [])
+
+        if not candidates:
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini returned no treatment"
+            )
+
+        candidate = candidates[0]
+
+        if candidate.get("finishReason") == "MAX_TOKENS":
+            raise HTTPException(
+                status_code=502,
+                detail="Treatment response was truncated"
+            )
+
+        parts = candidate.get(
+            "content", {}
+        ).get("parts", [])
+
+        response_text = "".join(
+            part.get("text", "")
+            for part in parts
+        ).strip()
+
+        if not response_text:
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini returned an empty treatment"
+            )
+
+        treatment = json.loads(response_text)
+
+        required_sections = [
+            "disease_summary",
+            "organic_treatment",
+            "chemical_treatment",
+            "prevention",
+            "safety_warning"
+        ]
+
+        if not all(
+            isinstance(treatment.get(key), str)
+            and treatment[key].strip()
+            for key in required_sections
+        ):
+            raise HTTPException(
+                status_code=502,
+                detail="Treatment response is incomplete"
+            )
+
+        return {
+            "success": True,
+            "crop": data.crop,
+            "disease": data.disease,
+            "treatment": treatment
+        }
+
+    except HTTPException:
+        raise
+
+    except urllib.error.HTTPError as e:
+        print(
+            "Gemini treatment HTTP error:",
+            e.code,
+            e.read().decode("utf-8", errors="replace")[:1500]
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini API returned HTTP {e.code}"
+        )
+
+    except (TimeoutError, urllib.error.URLError):
+        raise HTTPException(
+            status_code=504,
+            detail="Gemini treatment request timed out"
+        )
+
+    except json.JSONDecodeError:
+        raise HTTPException(
+            status_code=502,
+            detail="Gemini returned invalid treatment JSON"
+        )
+
+    except Exception:
+        import traceback
+        traceback.print_exc()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unexpected treatment error"
         )
