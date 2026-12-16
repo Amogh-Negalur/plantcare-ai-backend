@@ -397,9 +397,11 @@ Return this JSON structure:
             status_code=500,
             detail=f"Unexpected prediction error: {str(e)}"
         )
-        class TreatmentRequest(BaseModel):
-    crop: str = Field(min_length=1, max_length=100)
-    disease: str = Field(min_length=1, max_length=150)
+
+        
+     class TreatmentRequest(BaseModel):
+         crop: str = Field(min_length=1, max_length=100)
+         disease: str = Field(min_length=1, max_length=150)
 
 
 @app.post("/treatment")
