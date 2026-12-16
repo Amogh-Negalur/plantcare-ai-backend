@@ -190,7 +190,7 @@ Return this JSON structure:
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with urllib.request.urlopen(request, timeout=180) as response:
             result = json.loads(response.read().decode("utf-8"))
 
         candidates = result.get("candidates", [])
