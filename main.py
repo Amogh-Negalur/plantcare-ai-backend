@@ -367,13 +367,13 @@ Do not claim that a treatment guarantees a cure.
 
 Return valid JSON only, using this structure:
 
-{
-  "disease_summary": "Short explanation",
-  "organic_treatment": "Traditional and organic approaches",
-  "chemical_treatment": "General chemical treatment guidance",
-  "prevention": "Prevention methods",
-  "safety_warning": "Important safety information"
-}
+{{
+    "summary": "Short explanation",
+    "organic_treatment": "Traditional and organic approaches",
+    "chemical_treatment": "General chemical treatment guidance",
+    "prevention": "Prevention methods",
+    "safety_warning": "Important safety information"
+}}
 """
 
     payload = {
