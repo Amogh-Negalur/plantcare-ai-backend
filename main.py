@@ -4,6 +4,8 @@ import json
 import base64
 import urllib.request
 import urllib.error
+import time
+import random
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -190,8 +192,24 @@ Return this JSON structure:
     )
 
     try:
+        for attempt in range(3):
+    try:
         with urllib.request.urlopen(request, timeout=180) as response:
             result = json.loads(response.read().decode("utf-8"))
+        break
+
+    except urllib.error.HTTPError as e:
+        if e.code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+            raise
+
+        wait_seconds = (2 ** attempt) + random.uniform(0, 0.5)
+
+        print(
+            f"Gemini treatment retry {attempt + 1}/2 "
+            f"after HTTP {e.code}. Waiting {wait_seconds:.1f}s"
+        )
+
+        time.sleep(wait_seconds)
 
         candidates = result.get("candidates", [])
 
